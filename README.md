@@ -25,7 +25,7 @@ The platform uses distributed data processing and machine learning techniques to
 - Analyze traffic behavior using machine learning techniques.
 - Generate security reports and alerts.
 - Visualize traffic statistics and suspicious activities through a dashboard.
-- Identify and block malicious traffic.
+- Flag suspicious IP addresses and malicious traffic through reports and alerts..
 
 ## Big Data Architecture
 
@@ -147,6 +147,28 @@ Check what arrived:
 ```bash
 python consumer/verify_consumer.py
 ```
+
+
+
+### Data lake (MinIO)
+
+Bronze data is stored in MinIO, an S3-compatible storage. The official MinIO images were removed from Docker Hub, so we use the community fork `pgsty/silo`.
+
+```bash
+docker compose up -d
+```
+
+- Console: http://localhost:9001 (user `minioadmin`, password `minioadmin123`, local development only)
+- S3 API: http://localhost:9000
+- One-time setup: create a bucket named `bronze` in the console.
+
+
+
+
+
+
+
+
 ## Team
 
 This project is developed by:
