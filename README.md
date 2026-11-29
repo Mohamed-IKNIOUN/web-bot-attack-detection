@@ -121,6 +121,32 @@ The complete platform will be containerized using Docker and Docker Compose.
 
 The objective is to deploy and run all required services through a centralized `docker-compose.yml` file, simplifying environment setup and deployment.
 
+
+## Getting Started
+
+### Send logs to Kafka (producer)
+
+Needs Kafka running (`docker compose up -d`) and `pip install kafka-python`.
+
+```bash
+python producer/producer.py --file data/raw/zanbil/access.log --rate 20 --limit 2000
+```
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--file` | path to the access log | required |
+| `--rate` | messages per second (simulates real time) | 0 (as fast as possible) |
+| `--limit` | stop after N lines | 0 (whole file) |
+| `--topic` | Kafka topic | `acces_web` |
+| `--broker` | Kafka address | `localhost:9092` |
+
+Tested rates: 20 msg/s (stable).
+
+Check what arrived:
+
+```bash
+python consumer/verify_consumer.py
+```
 ## Team
 
 This project is developed by:
@@ -132,8 +158,10 @@ This project is developed by:
 
 ## Project Status
 
-🚧 Currently in the initial planning and architecture phase.
+🚧 In development: M0 (foundation) done, M1 (data ingestion) in progress.
 
 ---
 
 **IL-09 — Web Bot & Attack Detection**
+
+
