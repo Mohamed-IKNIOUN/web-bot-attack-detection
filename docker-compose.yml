@@ -138,7 +138,8 @@ services:
 
 volumes:
   postgres_data:
-  minio_data:      
+  minio_data:   
+  grafana_data:
 
 networks:
   bigdata_network:
