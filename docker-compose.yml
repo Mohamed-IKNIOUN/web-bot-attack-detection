@@ -18,20 +18,28 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
     healthcheck:
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      test:
+        [
+          "CMD-SHELL",
+          "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1",
+        ]
       interval: 10s
       timeout: 10s
       retries: 10
 
   kafka-init:
-    image: apache/kafka:3.8.0
-    depends_on:
-      kafka:
-        condition: service_healthy
-    entrypoint: ["/opt/kafka/bin/kafka-topics.sh"]
-    command: >
-      --bootstrap-server kafka:29092 --create --if-not-exists
-      --topic acces_web --partitions 3 --replication-factor 1
+       image: apache/kafka:3.8.0
+       depends_on:
+          - kafka
+       entrypoint: ["/bin/sh", "-c"]
+       command:
+         - |
+           until /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list; do
+             echo "waiting for kafka..."; sleep 3
+           done
+           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 \
+             --create --if-not-exists --topic acces_web --partitions 3 --replication-factor 1
+
 
 
 
@@ -47,7 +55,17 @@ services:
       MINIO_ROOT_PASSWORD: minioadmin123
     volumes:
       - minio_data:/data
-
+  spark:
+      image: apache/spark:3.5.3-python3
+      container_name: spark
+      user: root
+      depends_on:
+        - kafka
+      volumes:
+        - ./spark:/opt/spark-jobs
+        - spark_ivy:/root/.ivy2
+      command: ["sleep", "infinity"]
 
 volumes:
-  minio_data:      
+  minio_data:
+  spark_ivy:
