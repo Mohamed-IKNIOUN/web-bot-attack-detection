@@ -1,0 +1,12 @@
+apiVersion: 1
+
+providers:
+  - name: IL09SecurityDashboards
+    orgId: 1
+    folder: IL-09 Security
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 15
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards

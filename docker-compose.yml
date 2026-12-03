@@ -1,165 +1,364 @@
+# ==============================================================================
+# Web Bot & Attack Detection (IL-09) — Full Stack Docker Compose
+# Network: security-net (bridge)
+# ==============================================================================
+
 services:
+  # ----------------------------------------------------------------------------
+  # 1. Apache Kafka (KRaft Mode — No ZooKeeper)
+  # ----------------------------------------------------------------------------
   kafka:
-    image: apache/kafka:3.8.0
-    container_name: kafka
+    image: apache/kafka:3.9.0
+    container_name: il09-kafka
+    user: "0:0"
     ports:
-      - "9092:9092"
+      - "${KAFKA_EXTERNAL_PORT:-9094}:9094"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,INTERNAL://:29092
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,INTERNAL://kafka:29092
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,INTERNAL:PLAINTEXT
-      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
-      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:${KAFKA_EXTERNAL_PORT:-9094}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
-      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    volumes:
+      - kafka_data:/var/lib/kafka/data
     healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1",
-        ]
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
       interval: 10s
       timeout: 10s
       retries: 10
+      start_period: 20s
+    networks:
+      - security-net
 
   kafka-init:
-       image: apache/kafka:3.8.0
-       depends_on:
-          - kafka
-       entrypoint: ["/bin/sh", "-c"]
-       command:
-         - |
-           until /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list; do
-             echo "waiting for kafka..."; sleep 3
-           done
-           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 \
-             --create --if-not-exists --topic acces_web --partitions 3 --replication-factor 1
+    image: apache/kafka:3.9.0
+    container_name: il09-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
+          --create --if-not-exists \
+          --topic ${KAFKA_TOPIC_WEB_LOGS:-web-access-logs} \
+          --partitions ${KAFKA_TOPIC_PARTITIONS:-3} \
+          --replication-factor ${KAFKA_TOPIC_REPLICATION_FACTOR:-1}
+        echo "Kafka topic '${KAFKA_TOPIC_WEB_LOGS:-web-access-logs}' verified."
+    networks:
+      - security-net
 
-
+  # ----------------------------------------------------------------------------
+  # 2. MinIO (S3-Compatible Data Lake: bronze / silver / gold / reports)
+  # ----------------------------------------------------------------------------
   minio:
-    image: pgsty/silo:RELEASE.2026-09-16T00-00-00Z
-    container_name: minio
-    command: server /data --console-address ":9001"
+    image: cgr.dev/chainguard/minio:latest
+    container_name: il09-minio
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin123
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    command: server /data --console-address ":9001"
     volumes:
       - minio_data:/data
-  spark:
-      image: apache/spark:3.5.3-python3
-      container_name: spark
-      user: root
-      depends_on:
-        - kafka
-      volumes:
-        - ./spark:/opt/spark-jobs
-        - spark_ivy:/root/.ivy2
-      command: ["sleep", "infinity"]
+    networks:
+      - security-net
 
-
-  # --- POSTGRESQL ---
-  postgres:
-    image: postgres:13
-    container_name: postgres_db
-    restart: always
+  minio-init:
+    image: python:3.11-slim
+    container_name: il09-minio-init
+    depends_on:
+      minio:
+        condition: service_started
     environment:
-      - POSTGRES_USER=admin
-      - POSTGRES_PASSWORD=adminpassword
-      - POSTGRES_DB=airflow
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      MINIO_BUCKETS: ${MINIO_BUCKETS:-bronze,silver,gold,reports}
+    entrypoint: ["python", "-c"]
+    command:
+      - |
+        import os, subprocess, sys, time, urllib.request
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "boto3"])
+        import boto3
+        from botocore.exceptions import ClientError
+
+        endpoint = os.environ["MINIO_ENDPOINT"]
+        for attempt in range(30):
+            try:
+                with urllib.request.urlopen(f"{endpoint}/minio/health/live", timeout=2) as r:
+                    if r.status == 200:
+                        break
+            except Exception:
+                time.sleep(2)
+        else:
+            raise RuntimeError("MinIO did not become ready in time")
+
+        s3 = boto3.client(
+            "s3",
+            endpoint_url=endpoint,
+            aws_access_key_id=os.environ["MINIO_ROOT_USER"],
+            aws_secret_access_key=os.environ["MINIO_ROOT_PASSWORD"],
+            region_name="us-east-1",
+        )
+        for bucket in [b.strip() for b in os.environ["MINIO_BUCKETS"].split(",") if b.strip()]:
+            try:
+                s3.head_bucket(Bucket=bucket)
+                print(f"Bucket '{bucket}' already exists.")
+            except ClientError:
+                s3.create_bucket(Bucket=bucket)
+                print(f"Created bucket '{bucket}'.")
+    networks:
+      - security-net
+
+  # ----------------------------------------------------------------------------
+  # 3. PostgreSQL (Serving Layer + Airflow Metadata)
+  # ----------------------------------------------------------------------------
+  postgres:
+    image: postgres:15-alpine
+    container_name: il09-postgres
     ports:
-      - "5433:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-security_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-security_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-security_db}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init_db.sql:/docker-entrypoint-initdb.d/init_db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-security_user} -d ${POSTGRES_DB:-security_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     networks:
-      - bigdata_network
+      - security-net
 
-  # --- AIRFLOW ---
-  airflow-init:
-    image: apache/airflow:2.8.1
-    container_name: airflow_init
-    depends_on:
-      - postgres
+  # ----------------------------------------------------------------------------
+  # 4. Apache Spark (Master + Worker with Ivy Cache & Python Deps)
+  # ----------------------------------------------------------------------------
+  spark-master:
+    build:
+      context: ./docker/spark
+      dockerfile: Dockerfile
+    image: il09-spark:3.5.3
+    container_name: il09-spark-master
+    ports:
+      - "${SPARK_MASTER_PORT:-7077}:7077"
+      - "${SPARK_MASTER_WEBUI_PORT:-8082}:8080"
     environment:
-      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
-      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://admin:adminpassword@postgres/airflow
-      - AIRFLOW__CORE__FERNET_KEY=46BKJoQYlPPOexq0OhDZnIlNepKFf87WFwLt2rU2G1c=
-      - AIRFLOW__CORE__LOAD_EXAMPLES=False
-    command: bash -c "airflow db migrate && airflow users create --username admin --firstname Admin --lastname Admin --role Admin --email admin@example.com --password admin"
+      SPARK_MODE: master
+      SPARK_MASTER_HOST: spark-master
+      SPARK_IVY_DIR: ${SPARK_IVY_DIR:-/tmp/.ivy2}
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master --host spark-master --port 7077 --webui-port 8080
     volumes:
-      - ./dags:/opt/airflow/dags
-      - ./logs:/opt/airflow/logs
+      - ./src:/opt/spark/work-dir/src
+      - spark_ivy_cache:/tmp/.ivy2
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/ >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 15s
     networks:
-      - bigdata_network
+      - security-net
+
+  spark-worker:
+    image: il09-spark:3.5.3
+    container_name: il09-spark-worker
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    ports:
+      - "${SPARK_WORKER_WEBUI_PORT:-8083}:8081"
+    environment:
+      SPARK_MODE: worker
+      SPARK_WORKER_MEMORY: ${SPARK_WORKER_MEMORY:-2G}
+      SPARK_WORKER_CORES: ${SPARK_WORKER_CORES:-2}
+      SPARK_IVY_DIR: ${SPARK_IVY_DIR:-/tmp/.ivy2}
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077 --webui-port 8081 --memory ${SPARK_WORKER_MEMORY:-2G} --cores ${SPARK_WORKER_CORES:-2}
+    volumes:
+      - ./src:/opt/spark/work-dir/src
+      - spark_ivy_cache:/tmp/.ivy2
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8081/ >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 15s
+    networks:
+      - security-net
+
+  # ----------------------------------------------------------------------------
+  # 5. Apache Airflow (Init, Webserver on 8085:8080, Scheduler)
+  # ----------------------------------------------------------------------------
+  airflow-init:
+    image: apache/airflow:2.9.1-python3.11
+    container_name: il09-airflow-init
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-security_user}:${POSTGRES_PASSWORD:-security_pass}@postgres:5432/airflow
+      AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:-46BKJoQYlPPOexq0OhDZnIlNepKFf87WFwLbfzqDDho=}
+      AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY:-il09_airflow_secret_key_change_in_prod}
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER:-admin}
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-admin}
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        airflow db migrate
+        airflow users create \
+          --username "${AIRFLOW_ADMIN_USER:-admin}" \
+          --password "${AIRFLOW_ADMIN_PASSWORD:-admin}" \
+          --firstname Security \
+          --lastname Admin \
+          --role Admin \
+          --email admin@il09.local || true
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - ./src:/opt/airflow/src:ro
+      - airflow_logs:/opt/airflow/logs
+    networks:
+      - security-net
 
   airflow-webserver:
-    image: apache/airflow:2.8.1
-    container_name: airflow_webserver
-    restart: always
+    image: apache/airflow:2.9.1-python3.11
+    container_name: il09-airflow-webserver
     depends_on:
-      - airflow-init
-    environment:
-      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
-      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://admin:adminpassword@postgres/airflow
-      - AIRFLOW__CORE__FERNET_KEY=46BKJoQYlPPOexq0OhDZnIlNepKFf87WFwLt2rU2G1c=
-      - AIRFLOW__CORE__LOAD_EXAMPLES=False
-    command: webserver
+      airflow-init:
+        condition: service_completed_successfully
     ports:
-      - "8080:8080"
+      - "${AIRFLOW_WEBSERVER_PORT:-8085}:8080"
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-security_user}:${POSTGRES_PASSWORD:-security_pass}@postgres:5432/airflow
+      AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:-46BKJoQYlPPOexq0OhDZnIlNepKFf87WFwLbfzqDDho=}
+      AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY:-il09_airflow_secret_key_change_in_prod}
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      SPARK_MASTER_URL: spark://spark-master:7077
+      SPARK_IVY_DIR: ${SPARK_IVY_DIR:-/tmp/.ivy2}
+    command: webserver
     volumes:
-      - ./dags:/opt/airflow/dags
-      - ./logs:/opt/airflow/logs
+      - ./airflow/dags:/opt/airflow/dags
+      - ./src:/opt/airflow/src:ro
+      - airflow_logs:/opt/airflow/logs
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail http://localhost:8080/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
     networks:
-      - bigdata_network
+      - security-net
 
   airflow-scheduler:
-    image: apache/airflow:2.8.1
-    container_name: airflow_scheduler
-    restart: always
+    image: apache/airflow:2.9.1-python3.11
+    container_name: il09-airflow-scheduler
     depends_on:
-      - airflow-webserver
+      airflow-init:
+        condition: service_completed_successfully
     environment:
-      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
-      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://admin:adminpassword@postgres/airflow
-      - AIRFLOW__CORE__FERNET_KEY=46BKJoQYlPPOexq0OhDZnIlNepKFf87WFwLt2rU2G1c=
-      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-security_user}:${POSTGRES_PASSWORD:-security_pass}@postgres:5432/airflow
+      AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:-46BKJoQYlPPOexq0OhDZnIlNepKFf87WFwLbfzqDDho=}
+      AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY:-il09_airflow_secret_key_change_in_prod}
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      SPARK_MASTER_URL: spark://spark-master:7077
+      SPARK_IVY_DIR: ${SPARK_IVY_DIR:-/tmp/.ivy2}
     command: scheduler
     volumes:
-      - ./dags:/opt/airflow/dags
-      - ./logs:/opt/airflow/logs
+      - ./airflow/dags:/opt/airflow/dags
+      - ./src:/opt/airflow/src:ro
+      - airflow_logs:/opt/airflow/logs
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type SchedulerJob --hostname \"$${HOSTNAME}\" || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
     networks:
-      - bigdata_network
+      - security-net
 
-  # --- GRAFANA ---
+  # ----------------------------------------------------------------------------
+  # 6. Grafana (Auto-Provisioned Datasource & Security Dashboard)
+  # ----------------------------------------------------------------------------
   grafana:
-    image: grafana/grafana:latest
-    container_name: grafana
-    restart: always
+    image: grafana/grafana:10.4.2
+    container_name: il09-grafana
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
     ports:
-      - "3000:3000"
+      - "${GRAFANA_PORT:-3000}:3000"
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      POSTGRES_USER: ${POSTGRES_USER:-security_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-security_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-security_db}
     volumes:
       - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
     networks:
-      - bigdata_network
+      - security-net
 
-
-volumes:
-  postgres_data:  
-  grafana_data:
-  minio_data:
-  spark_ivy:
+  # ----------------------------------------------------------------------------
+  # 7. Traffic & Attack Simulator (Profile: simulator)
+  # ----------------------------------------------------------------------------
+  producer:
+    build:
+      context: .
+      dockerfile: docker/producer/Dockerfile
+    image: il09-producer:latest
+    container_name: il09-producer
+    profiles: ["simulator"]
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      KAFKA_TOPIC_WEB_LOGS: ${KAFKA_TOPIC_WEB_LOGS:-web-access-logs}
+      SIMULATOR_RATE_EPS: ${SIMULATOR_RATE_EPS:-25}
+      SIMULATOR_ATTACK_RATIO: ${SIMULATOR_ATTACK_RATIO:-0.20}
+    networks:
+      - security-net
 
 networks:
-  bigdata_network:
+  security-net:
     driver: bridge
+    name: security-net
+
+volumes:
+  kafka_data:
+  minio_data:
+  postgres_data:
+  spark_ivy_cache:
+  airflow_logs:
+  grafana_data:

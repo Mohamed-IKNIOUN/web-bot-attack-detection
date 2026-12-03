@@ -1,0 +1,41 @@
+{
+  "timestamp_utc": "2026-11-24T19:33:36.900001+00:00",
+  "dry_run": true,
+  "kafka_throughput": [
+    {
+      "target_eps": 20,
+      "events_sent": 60,
+      "elapsed_sec": 0.051,
+      "measured_eps": 20.0,
+      "status": "simulated"
+    },
+    {
+      "target_eps": 100,
+      "events_sent": 300,
+      "elapsed_sec": 0.05,
+      "measured_eps": 100.0,
+      "status": "simulated"
+    },
+    {
+      "target_eps": 500,
+      "events_sent": 1500,
+      "elapsed_sec": 0.051,
+      "measured_eps": 500.0,
+      "status": "simulated"
+    }
+  ],
+  "spark_stages": {
+    "bronze_microbatch_ms": 420.0,
+    "silver_hudi_write_ms": 1850.0,
+    "gold_mllib_exec_ms": 2340.0,
+    "source": "dry_run"
+  },
+  "container_stats": [
+    {
+      "name": "il09-kafka",
+      "cpu": "1.2%",
+      "mem_usage": "380MiB / 4GiB",
+      "mem_perc": "9.3%"
+    }
+  ]
+}

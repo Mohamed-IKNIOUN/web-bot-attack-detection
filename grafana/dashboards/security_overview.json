@@ -1,0 +1,112 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "liveNow": true,
+  "panels": [
+    {
+      "datasource": { "type": "postgres", "uid": "SecurityPostgres" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" } } },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "id": 1,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "rawSql": "SELECT COUNT(*) AS total_alerts FROM security_alerts;",
+          "format": "table",
+          "refId": "A"
+        }
+      ],
+      "title": "Total Security Alerts",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "postgres", "uid": "SecurityPostgres" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" } } },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "id": 2,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "rawSql": "SELECT COUNT(DISTINCT ip_address) AS malicious_ips FROM ip_profiles WHERE is_malicious = TRUE;",
+          "format": "table",
+          "refId": "A"
+        }
+      ],
+      "title": "Malicious IPs Detected",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "postgres", "uid": "SecurityPostgres" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" } } },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "id": 3,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "rawSql": "SELECT COUNT(*) AS critical_alerts FROM security_alerts WHERE severity IN ('HIGH', 'CRITICAL');",
+          "format": "table",
+          "refId": "A"
+        }
+      ],
+      "title": "High & Critical Alerts",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "postgres", "uid": "SecurityPostgres" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" } } },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "id": 4,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "rawSql": "SELECT COALESCE(ROUND(AVG(duration_ms)::numeric, 1), 0) AS avg_duration_ms FROM pipeline_metrics;",
+          "format": "table",
+          "refId": "A"
+        }
+      ],
+      "title": "Avg Pipeline Stage Duration (ms)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "postgres", "uid": "SecurityPostgres" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "id": 5,
+      "targets": [
+        {
+          "rawSql": "SELECT attack_type, COUNT(*) AS count FROM security_alerts GROUP BY attack_type ORDER BY count DESC;",
+          "format": "table",
+          "refId": "A"
+        }
+      ],
+      "title": "Alerts by Attack Type",
+      "type": "barchart"
+    },
+    {
+      "datasource": { "type": "postgres", "uid": "SecurityPostgres" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "id": 6,
+      "targets": [
+        {
+          "rawSql": "SELECT detected_at, source_ip, attack_type, severity, confidence, target_endpoint FROM security_alerts ORDER BY detected_at DESC LIMIT 25;",
+          "format": "table",
+          "refId": "A"
+        }
+      ],
+      "title": "Recent Security Alerts",
+      "type": "table"
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "style": "dark",
+  "tags": ["il-09", "security", "bot-detection"],
+  "templating": { "list": [] },
+  "time": { "from": "now-6h", "to": "now" },
+  "title": "IL-09 Web Bot & Attack Detection",
+  "uid": "il09-security-overview",
+  "version": 1
+}
