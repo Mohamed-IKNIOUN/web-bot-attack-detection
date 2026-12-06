@@ -1,23 +1,4 @@
 """Export the Gold tables to PostgreSQL (serving layer for Grafana).  Issue #20.
-
-Reads  s3a://gold/ip_behavior   -> PostgreSQL table gold_ip_behavior
-       s3a://gold/suspect_ips   -> PostgreSQL table gold_suspect_ips
-
-The tables are created by scripts/init_db.sql (sections 5 and 6). Each run
-replaces the whole content (JDBC overwrite with truncate=true: the table, its
-primary key and its indexes are kept, only the rows are replaced), which matches
-how the Gold jobs recompute everything at every run.
-
-Needs the PostgreSQL JDBC driver in --packages. Run:
-  /opt/spark/bin/spark-submit --master "local[2]" --driver-memory 1g \
-    --packages org.apache.hadoop:hadoop-aws:3.3.4,com.amazonaws:aws-java-sdk-bundle:1.12.262,org.apache.hudi:hudi-spark3.5-bundle_2.12:0.15.0,org.postgresql:postgresql:42.7.3 \
-    /opt/spark-jobs/gold_to_postgres.py
-
-Settings come from environment variables (defaults = the current docker-compose):
-  POSTGRES_HOST (postgres)  POSTGRES_PORT (5432)  POSTGRES_DB (security_db)
-  POSTGRES_USER (security_user)  POSTGRES_PASSWORD (security_pass)
-  + the MinIO variables used by silver_to_gold.py
-Inside the compose network use the container port 5432, not the host port.
 """
 import os
 
@@ -25,6 +6,8 @@ from silver_to_gold import build_spark   # same MinIO / Hudi settings
 
 GOLD_IP_BEHAVIOR = "s3a://gold/ip_behavior"
 GOLD_SUSPECT_IPS = "s3a://gold/suspect_ips"
+GOLD_TOP_PAGES = "s3a://gold/top_pages"
+GOLD_TOP_ERROR_URLS = "s3a://gold/top_error_urls"
 
 # (Hudi path, PostgreSQL table, columns in the PostgreSQL table order)
 EXPORTS = [
@@ -36,6 +19,10 @@ EXPORTS = [
      ["ip", "score", "reasons", "declared_crawler", "total_requests",
       "requests_per_minute", "error_rate", "unique_urls", "unique_user_agents",
       "computed_at"]),
+    (GOLD_TOP_PAGES, "gold_top_pages",
+     ["top_rank", "url", "hits", "unique_ips", "error_hits", "computed_at"]),
+    (GOLD_TOP_ERROR_URLS, "gold_top_error_urls",
+     ["top_rank", "url", "status", "hits", "unique_ips", "computed_at"]),
 ]
 
 

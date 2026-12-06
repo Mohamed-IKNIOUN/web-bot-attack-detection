@@ -108,3 +108,24 @@ CREATE TABLE IF NOT EXISTS gold_suspect_ips (
 );
 
 CREATE INDEX IF NOT EXISTS idx_gold_suspect_ips_score ON gold_suspect_ips (score DESC, total_requests DESC);
+
+-- 7. Gold: most targeted pages (exported by spark/gold_to_postgres.py)
+-- Top N pages without query string and without static files; top_rank 1 = most hits.
+CREATE TABLE IF NOT EXISTS gold_top_pages (
+    top_rank INTEGER PRIMARY KEY,
+    url TEXT NOT NULL,
+    hits BIGINT NOT NULL,
+    unique_ips BIGINT NOT NULL,
+    error_hits BIGINT NOT NULL,
+    computed_at TIMESTAMP NOT NULL
+);
+
+-- 8. Gold: most frequent failing URLs (status >= 400), one row per (url, status)
+CREATE TABLE IF NOT EXISTS gold_top_error_urls (
+    top_rank INTEGER PRIMARY KEY,
+    url TEXT NOT NULL,
+    status INTEGER NOT NULL,
+    hits BIGINT NOT NULL,
+    unique_ips BIGINT NOT NULL,
+    computed_at TIMESTAMP NOT NULL
+);
