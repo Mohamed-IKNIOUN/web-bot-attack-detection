@@ -72,3 +72,39 @@ CREATE TABLE IF NOT EXISTS ml_model_metrics (
     recall_score DOUBLE PRECISION,
     trained_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- 5. Gold: behaviour features per IP (exported by spark/gold_to_postgres.py)
+-- Full snapshot of gold_ip_behavior (Hudi, s3a://gold/ip_behavior); one row per IP.
+CREATE TABLE IF NOT EXISTS gold_ip_behavior (
+    ip VARCHAR(45) PRIMARY KEY,
+    total_requests BIGINT NOT NULL,
+    unique_urls BIGINT NOT NULL,
+    get_requests BIGINT NOT NULL,
+    post_requests BIGINT NOT NULL,
+    error_requests BIGINT NOT NULL,
+    avg_bytes DOUBLE PRECISION,
+    requests_per_minute DOUBLE PRECISION NOT NULL,
+    unique_user_agents BIGINT NOT NULL,
+    computed_at TIMESTAMP NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gold_ip_behavior_rpm ON gold_ip_behavior (requests_per_minute DESC);
+CREATE INDEX IF NOT EXISTS idx_gold_ip_behavior_total ON gold_ip_behavior (total_requests DESC);
+
+-- 6. Gold: suspect IP list (exported by spark/gold_to_postgres.py)
+-- Full snapshot of gold_suspect_ips (Hudi, s3a://gold/suspect_ips).
+-- reasons = comma-separated rule names (HIGH_REQUEST_RATE, HIGH_ERROR_RATE, SCRAPING, POST_FLOOD, UA_ROTATION).
+CREATE TABLE IF NOT EXISTS gold_suspect_ips (
+    ip VARCHAR(45) PRIMARY KEY,
+    score INTEGER NOT NULL,
+    reasons TEXT NOT NULL,
+    declared_crawler BOOLEAN NOT NULL DEFAULT FALSE,
+    total_requests BIGINT NOT NULL,
+    requests_per_minute DOUBLE PRECISION NOT NULL,
+    error_rate DOUBLE PRECISION NOT NULL,
+    unique_urls BIGINT NOT NULL,
+    unique_user_agents BIGINT NOT NULL,
+    computed_at TIMESTAMP NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gold_suspect_ips_score ON gold_suspect_ips (score DESC, total_requests DESC);
