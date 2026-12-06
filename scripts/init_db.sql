@@ -129,3 +129,19 @@ CREATE TABLE IF NOT EXISTS gold_top_error_urls (
     unique_ips BIGINT NOT NULL,
     computed_at TIMESTAMP NOT NULL
 );
+
+-- 9. Gold: KMeans clustering of IP profiles (exported by spark/gold_to_postgres.py)
+-- is_anomalous = member of a small cluster OR far from its cluster centre (see spark/ml_kmeans.py).
+CREATE TABLE IF NOT EXISTS gold_ip_clusters (
+    ip VARCHAR(45) PRIMARY KEY,
+    cluster_id INTEGER NOT NULL,
+    cluster_size BIGINT NOT NULL,
+    cluster_share DOUBLE PRECISION NOT NULL,
+    distance_to_center DOUBLE PRECISION NOT NULL,
+    is_small_cluster BOOLEAN NOT NULL,
+    is_far_from_center BOOLEAN NOT NULL,
+    is_anomalous BOOLEAN NOT NULL,
+    computed_at TIMESTAMP NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gold_ip_clusters_anomalous ON gold_ip_clusters (is_anomalous, distance_to_center DESC);
