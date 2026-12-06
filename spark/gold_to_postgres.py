@@ -8,6 +8,7 @@ GOLD_IP_BEHAVIOR = "s3a://gold/ip_behavior"
 GOLD_SUSPECT_IPS = "s3a://gold/suspect_ips"
 GOLD_TOP_PAGES = "s3a://gold/top_pages"
 GOLD_TOP_ERROR_URLS = "s3a://gold/top_error_urls"
+GOLD_IP_CLUSTERS = "s3a://gold/ip_clusters"
 
 # (Hudi path, PostgreSQL table, columns in the PostgreSQL table order)
 EXPORTS = [
@@ -23,6 +24,9 @@ EXPORTS = [
      ["top_rank", "url", "hits", "unique_ips", "error_hits", "computed_at"]),
     (GOLD_TOP_ERROR_URLS, "gold_top_error_urls",
      ["top_rank", "url", "status", "hits", "unique_ips", "computed_at"]),
+    (GOLD_IP_CLUSTERS, "gold_ip_clusters",
+     ["ip", "cluster_id", "cluster_size", "cluster_share", "distance_to_center",
+      "is_small_cluster", "is_far_from_center", "is_anomalous", "computed_at"]),
 ]
 
 
